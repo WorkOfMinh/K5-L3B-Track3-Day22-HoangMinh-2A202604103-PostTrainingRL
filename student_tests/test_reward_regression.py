@@ -27,7 +27,13 @@ CASES = [
     ("Đáp số: 12\nKết thúc.", "12", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": "Ký hiệu khoa học: verifier yếu đọc nhầm phần số mũ thành đáp án.",
+    "text": "Đáp số: 2e12",
+    "answer": "12",
+    "truncated": False,
+}
+CASES.append((NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]))
 
 
 def test_reward_regression_cases():
