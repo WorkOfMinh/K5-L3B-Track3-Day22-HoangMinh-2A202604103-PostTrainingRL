@@ -1,5 +1,8 @@
 """Scalar exercises for grouped policy objectives."""
 
+import math
+import statistics
+
 
 def group_advantages(rewards: list[float], G: int, scale: str = "group",
                      eps: float = 1e-4) -> tuple[list[float], float]:
@@ -26,7 +29,30 @@ def group_advantages(rewards: list[float], G: int, scale: str = "group",
     #        mẫu số: group -> std_g + eps, batch -> batch_std + eps, none -> 1
     #        advantage_i = (r_i - mean_g) / mẫu số   (mẫu số = 0 -> 0)
     # 4. return (advantages, số nhóm zero-std / số nhóm)
-    raise NotImplementedError("TODO CP2: group_advantages")
+    if (
+        not isinstance(rewards, list) or any(not _finite(r) for r in rewards)
+        or type(G) is not int or G < 1 or len(rewards) % G != 0
+        or scale not in ("group", "batch", "none")
+        or not _finite(eps) or eps < 0
+    ):
+        raise ValueError("rewards, G, scale hoặc eps không hợp lệ")
+    if not rewards:
+        return [], 0.0
+
+    batch_std = _sample_std(rewards) if scale == "batch" else 0.0
+    advantages = []
+    zero_std = 0
+    for start in range(0, len(rewards), G):
+        group = rewards[start:start + G]
+        mean_g = statistics.mean(group)
+        std_g = _sample_std(group)
+        std = batch_std if scale == "batch" else std_g
+        if std <= 1e-8:
+            zero_std += 1
+        denominator = 1.0 if scale == "none" else std + eps
+        advantages.extend(float((reward - mean_g) / denominator)
+                          if denominator != 0 else 0.0 for reward in group)
+    return advantages, zero_std / (len(rewards) // G)
 
 
 def clipped_token_loss(ratio: float, adv: float, eps_low: float = 0.2,
@@ -43,7 +69,16 @@ def clipped_token_loss(ratio: float, adv: float, eps_low: float = 0.2,
     # 1. Kiểm tra miền -> ValueError. eps_high None -> dùng eps_low.
     # 2. clipped = clamp(ratio, 1 - eps_low, 1 + eps_high)
     # 3. return -min(ratio * adv, clipped * adv)
-    raise NotImplementedError("TODO CP2: clipped_token_loss")
+    if eps_high is None:
+        eps_high = eps_low
+    if (
+        not _finite(ratio) or ratio < 0 or not _finite(adv)
+        or not _finite(eps_low) or eps_low < 0
+        or not _finite(eps_high) or eps_high < 0
+    ):
+        raise ValueError("ratio, advantage hoặc epsilon không hợp lệ")
+    clipped = min(max(ratio, 1 - eps_low), 1 + eps_high)
+    return float(-min(ratio * adv, clipped * adv))
 
 
 def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_type: str) -> float:
@@ -63,4 +98,40 @@ def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_typ
     # 2. kept_i = các token loss của completion i có mask = 1
     # 3. grpo: trung bình mỗi completion (rỗng -> 0), rồi trung bình các completion
     #    dapo: tổng mọi token giữ lại / tổng số token giữ lại (0 token -> 0.0)
-    raise NotImplementedError("TODO CP2: aggregate_loss")
+    if (
+        loss_type not in ("grpo", "dapo")
+        or not isinstance(per_token, list) or not isinstance(mask, list)
+        or len(per_token) != len(mask)
+    ):
+        raise ValueError("loss_type hoặc kích thước batch không hợp lệ")
+    kept = []
+    for row, flags in zip(per_token, mask):
+        if (
+            not isinstance(row, list) or not isinstance(flags, list)
+            or len(row) != len(flags)
+            or any(not _finite(value) for value in row)
+            or any(type(flag) is not int or flag not in (0, 1) for flag in flags)
+        ):
+            raise ValueError("Token loss hoặc mask không hợp lệ")
+        kept.append([value for value, flag in zip(row, flags) if flag == 1])
+
+    if loss_type == "grpo":
+        means = [sum(row) / len(row) if row else 0.0 for row in kept]
+        return float(sum(means) / len(means)) if means else 0.0
+    count = sum(len(row) for row in kept)
+    return float(sum(sum(row) for row in kept) / count) if count else 0.0
+
+
+def _finite(value) -> bool:
+    """Kiểm tra số hữu hạn, loại bool."""
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _sample_std(values) -> float:
+    """Độ lệch chuẩn mẫu; nhóm một phần tử có std bằng 0."""
+    return statistics.stdev(values) if len(values) > 1 else 0.0
